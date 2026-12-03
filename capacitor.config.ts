@@ -94,6 +94,15 @@ const config: CapacitorConfig = {
       insetsHandling: 'disable',
       style: 'LIGHT',
     },
+    // The app signs in with Google and Apple only. Leaving Facebook on (the
+    // plugin default) bundles the Facebook SDK on Android, which adds the
+    // advertising ID permission to the manifest. The plugin's sync hook reads
+    // this and builds without it.
+    SocialLogin: {
+      providers: {
+        facebook: false,
+      },
+    },
   },
 };
 
