@@ -3,16 +3,7 @@ import React from "react";
 
 export const CustomersListSkeleton: React.FC = () => {
   return (
-    <div className="skeleton-delayed-reveal space-y-6">
-      {/* Filters row skeleton - matches CustomerFilters layout */}
-      <div className="flex flex-col gap-2">
-        {/* Search + Add Customer button row */}
-        <div className="flex gap-2 items-center">
-          <Skeleton className="h-11 flex-1 rounded-full" />
-          <Skeleton className="h-9 w-auto md:h-11 md:w-44 rounded-full shrink-0" />
-        </div>
-      </div>
-
+    <div className="skeleton-delayed-reveal">
       {/* Customer cards skeleton - matches ItemCard structure */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-2">
         {[...Array(12)].map((_, i) => (

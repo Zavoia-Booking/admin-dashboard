@@ -14,6 +14,7 @@ import {
     getAllCustomersSelector,
     getCustomersListErrorSelector,
     getCustomersLoadingSelector,
+    getCustomersPaginationSelector,
     getCurrentCustomerSelector,
     getIsFetchingCustomerSelector,
     getIsMergingCustomerSelector,
@@ -37,21 +38,44 @@ export default function CustomersPage() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const customers = useSelector(getAllCustomersSelector);
   const isLoading = useSelector(getCustomersLoadingSelector);
+  const pagination = useSelector(getCustomersPaginationSelector);
   const customersListError = useSelector(getCustomersListErrorSelector);
   const currentCustomer = useSelector(getCurrentCustomerSelector);
   const isFetchingCustomer = useSelector(getIsFetchingCustomerSelector);
   const isMerging = useSelector(getIsMergingCustomerSelector);
   const wasMergingRef = useRef(false);
   
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState<string | null>(null);
+  const [displayedSearch, setDisplayedSearch] = useState({ pagination, term: '', hasResult: false });
+  const activeSearchTerm = searchTerm ?? '';
 
-  useEffect(() => {
+  const requestCustomers = useCallback((search: string) => {
     dispatch(listCustomersAction.request({
-      search: searchTerm || undefined,
+      search: search || undefined,
       filters: [],
       pagination: { offset: 0, limit: 20 }
     }));
-  }, [dispatch, searchTerm]);
+  }, [dispatch]);
+
+  useEffect(() => {
+    requestCustomers('');
+  }, [requestCustomers]);
+
+  const handleSearchChange = (search: string) => {
+    if (search === activeSearchTerm) return;
+    setSearchTerm(search);
+    requestCustomers(search);
+  };
+
+  // A list response replaces pagination and results together. Mutation loading
+  // also changes isLoading, so it cannot identify a completed list response.
+  if (displayedSearch.pagination !== pagination) {
+    setDisplayedSearch({ pagination, term: activeSearchTerm, hasResult: pagination !== null });
+  }
+  const displayedSearchTerm = displayedSearch.term;
+
+  const showListError = !!customersListError && (!displayedSearch.hasResult || customers.length === 0);
+  const showInitialSkeleton = !displayedSearch.hasResult && searchTerm === null && !showListError;
 
   useEffect(() => {
     if (isMerging) {
@@ -98,7 +122,7 @@ export default function CustomersPage() {
   }, []);
 
   const highlightMatches = (text: string) => {
-    return highlight(text, searchTerm);
+    return highlight(text, displayedSearchTerm);
   };
 
   const filteredCustomers = customers;
@@ -116,36 +140,38 @@ export default function CustomersPage() {
           {/* Trial Banner */}
           <TrialBanner />
 
-          {isLoading ? (
-            <CustomersListSkeleton />
-          ) : customersListError && customers.length === 0 ? (
-            <ErrorState
-              variant="page"
-              body={customersListError}
-              onRetry={() => dispatch(listCustomersAction.request({
-                search: searchTerm || undefined,
-                filters: [],
-                pagination: { offset: 0, limit: 20 }
-              }))}
-            />
-          ) : (
-            <>
-              <CustomerFilters
-                searchTerm={searchTerm}
-                onSearchChange={setSearchTerm}
-                onAddClick={() => setIsAddCustomerSliderOpen(true)}
-              />
+          <CustomerFilters
+            onSearchChange={handleSearchChange}
+            onAddClick={() => setIsAddCustomerSliderOpen(true)}
+            addDisabled={isLoading || showInitialSkeleton || showListError}
+          />
 
-            {filteredCustomers.length === 0 ? (
+          <div
+            aria-busy={isLoading}
+            inert={isLoading}
+            onClickCapture={isLoading ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            } : undefined}
+          >
+            {showInitialSkeleton ? (
+              <CustomersListSkeleton />
+            ) : showListError ? (
+              <ErrorState
+                variant="page"
+                body={customersListError}
+                onRetry={() => requestCustomers(activeSearchTerm)}
+              />
+            ) : !displayedSearch.hasResult ? null : filteredCustomers.length === 0 ? (
           <EmptyState
-            title={searchTerm 
+            title={displayedSearchTerm
               ? text("page.emptyState.noResults")
               : text("page.emptyState.noCustomers")}
-            description={searchTerm
+            description={displayedSearchTerm
               ? text("page.emptyState.noResultsDescription")
               : text("page.emptyState.noCustomersDescription")}
             icon={UserCircle}
-            actionButton={!searchTerm ? {
+            actionButton={!displayedSearchTerm ? {
               label: text("page.actions.addCustomer"),
               onClick: () => setIsAddCustomerSliderOpen(true),
               icon: Plus,
@@ -217,8 +243,7 @@ export default function CustomersPage() {
               })}
             </div>
             )}
-          </>
-        )}
+          </div>
 
       <AddCustomerSlider
         isOpen={isAddCustomerSliderOpen}

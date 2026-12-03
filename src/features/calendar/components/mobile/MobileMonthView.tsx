@@ -1,4 +1,4 @@
-import { type FC, useCallback, useEffect, useRef, useState } from "react";
+import { type FC, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import type {
@@ -37,6 +37,15 @@ const CONTENT_DRAG_THRESHOLD = 4;
  *  drag *started*, not the midpoint between detents: a short push should be
  *  enough to read as intent, the way a native sheet flicks over. */
 const SHEET_COMMIT_RATIO = 0.07;
+
+const supportsDirectionalPan =
+  typeof CSS !== "undefined" && CSS.supports("touch-action", "pan-down");
+
+function settleSheetSnap(fromSnap: number, travelled: number) {
+  if (travelled > SHEET_COMMIT_RATIO) return SHEET_MAX_SNAP;
+  if (travelled < -SHEET_COMMIT_RATIO) return SHEET_MIN_SNAP;
+  return fromSnap;
+}
 
 interface MonthEventsSheetProps {
   children: React.ReactNode;
@@ -84,20 +93,11 @@ const MonthEventsSheet: FC<MonthEventsSheetProps> = ({
     Math.max(SHEET_MIN_SNAP, snap + dragDelta),
   );
   const heightPct = `${effectiveSnap * 100}%`;
-
-  /** Detent to land on when a drag that began at `fromSnap` is released. */
-  const settleFrom = useCallback(
-    (fromSnap: number) => {
-      const travelled = effectiveSnap - fromSnap;
-      if (travelled > SHEET_COMMIT_RATIO) return SHEET_MAX_SNAP;
-      if (travelled < -SHEET_COMMIT_RATIO) return SHEET_MIN_SNAP;
-      return fromSnap;
-    },
-    [effectiveSnap],
-  );
+  const needsExpandedTouchFallback = snap === SHEET_MAX_SNAP && !supportsDirectionalPan;
 
   const onHandlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (needsExpandedTouchFallback && !e.isPrimary) return;
       const container = sheetRef.current?.parentElement;
       if (!container) return;
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -108,43 +108,46 @@ const MonthEventsSheet: FC<MonthEventsSheetProps> = ({
       };
       setIsDragging(true);
     },
-    [snap],
+    [snap, needsExpandedTouchFallback],
   );
 
   const onHandlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!dragRef.current) return;
+      if (!dragRef.current || (needsExpandedTouchFallback && !e.isPrimary)) return;
       const deltaY = e.clientY - dragRef.current.y;
       setDragDelta(-deltaY / dragRef.current.height);
     },
-    [],
+    [needsExpandedTouchFallback],
   );
 
   const onHandlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!dragRef.current) return;
+      if (!dragRef.current || (needsExpandedTouchFallback && !e.isPrimary)) return;
       try {
         (e.currentTarget as Element).releasePointerCapture(e.pointerId);
       } catch {
         /* noop */
       }
-      onSnapChange(settleFrom(dragRef.current.snap));
+      const fromSnap = dragRef.current.snap;
+      onSnapChange(settleSheetSnap(fromSnap, effectiveSnap - fromSnap));
       setDragDelta(0);
       setIsDragging(false);
       dragRef.current = null;
     },
-    [settleFrom, onSnapChange],
+    [effectiveSnap, needsExpandedTouchFallback, onSnapChange],
   );
 
-  /* Native sheets let the *content* drive the detents: at the half detent an
-   * upward drag grows the sheet instead of scrolling the list, and at the full
-   * detent a downward drag from the top of the list shrinks it back before the
-   * list moves. The browser decides who owns a touch from `touch-action`, so it
-   * is set per state — the same technique the shared Drawer uses for its own
-   * sheets (see `useSheetScrollTouchAction` in components/ui/drawer). */
-  useEffect(() => {
+  // The collapsed sheet owns upward drags from the top. Once expanded, the
+  // scroller handles upward movement and the sheet can catch a downward drag.
+  useLayoutEffect(() => {
     const el = contentRef.current;
     if (!el) return;
+    if (needsExpandedTouchFallback) {
+      // WebKit rejects pan-down and would keep the previous inline none.
+      el.style.touchAction = "pan-y";
+      return;
+    }
+
     const apply = () => {
       if (el.scrollTop > 0) {
         // Mid-list: the scroller owns the gesture outright, in both directions.
@@ -154,20 +157,114 @@ const MonthEventsSheet: FC<MonthEventsSheetProps> = ({
         // the sheet's — up grows it, down is a no-op (there is no lower detent).
         el.style.touchAction = "none";
       } else {
-        // Full, at the top: finger-up still scrolls the list natively, while
-        // finger-down is left to us so it can shrink the sheet back to half.
+        // Full, at the top: an upward finger movement scrolls the list.
         el.style.touchAction = "pan-down";
       }
     };
     apply();
     el.addEventListener("scroll", apply, { passive: true });
     return () => el.removeEventListener("scroll", apply);
-  }, [snap]);
+  }, [needsExpandedTouchFallback, snap]);
+
+  // Without directional touch-action, cancel only a downward drag that starts
+  // at the top of the expanded list. Upward scrolling keeps browser momentum.
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el || !needsExpandedTouchFallback) return;
+
+    let drag: {
+      identifier: number;
+      x: number;
+      y: number;
+      height: number;
+      mode: "pending" | "dragging" | "cancelled";
+    } | null = null;
+
+    const resetDrag = () => {
+      setDragDelta(0);
+      setIsDragging(false);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (drag || event.touches.length !== 1 || el.scrollTop > 0 || dragRef.current) return;
+      const height = sheetRef.current?.parentElement?.clientHeight;
+      const touch = event.touches[0];
+      if (!height || !touch) return;
+      drag = {
+        identifier: touch.identifier,
+        x: touch.clientX,
+        y: touch.clientY,
+        height,
+        mode: "pending",
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!drag || drag.mode === "cancelled") return;
+      if (event.touches.length !== 1 || !event.cancelable) {
+        if (drag.mode === "dragging") {
+          drag.mode = "cancelled";
+          resetDrag();
+        } else {
+          drag = null;
+        }
+        return;
+      }
+
+      const touch = event.touches[0];
+      if (touch.identifier !== drag.identifier) return;
+      const dy = touch.clientY - drag.y;
+
+      if (drag.mode === "pending") {
+        const dx = touch.clientX - drag.x;
+        if (Math.hypot(dx, dy) < CONTENT_DRAG_THRESHOLD) return;
+        if (dy <= Math.abs(dx) || el.scrollTop > 0) {
+          drag = null;
+          return;
+        }
+        drag.mode = "dragging";
+        drag.y = touch.clientY;
+        setIsDragging(true);
+      } else {
+        setDragDelta(-dy / drag.height);
+      }
+      event.preventDefault();
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!drag) return;
+      const { identifier, mode, y, height } = drag;
+      const touch = Array.from(event.changedTouches).find(
+        (endedTouch) => endedTouch.identifier === identifier,
+      );
+      if (!touch) return;
+      drag = null;
+      if (mode === "pending") return;
+      // The claimed drag belongs to the sheet, including when it reverses.
+      event.stopPropagation();
+      resetDrag();
+      if (mode === "dragging" && event.type === "touchend" && event.touches.length === 0) {
+        onSnapChange(settleSheetSnap(SHEET_MAX_SNAP, (y - touch.clientY) / height));
+      }
+    };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchEnd);
+      if (drag?.mode === "dragging") resetDrag();
+    };
+  }, [needsExpandedTouchFallback, onSnapChange]);
 
   const onContentPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       // Mouse keeps native wheel scrolling; the handle is the desktop affordance.
-      if (e.pointerType === "mouse") return;
+      if (e.pointerType === "mouse" || needsExpandedTouchFallback) return;
       const container = sheetRef.current?.parentElement;
       if (!container) return;
       contentDragRef.current = {
@@ -178,7 +275,7 @@ const MonthEventsSheet: FC<MonthEventsSheetProps> = ({
         mode: "pending",
       };
     },
-    [snap],
+    [snap, needsExpandedTouchFallback],
   );
 
   const onContentPointerMove = useCallback(
@@ -221,10 +318,10 @@ const MonthEventsSheet: FC<MonthEventsSheetProps> = ({
       } catch {
         /* noop */
       }
-      onSnapChange(settleFrom(drag.snap));
+      onSnapChange(settleSheetSnap(drag.snap, effectiveSnap - drag.snap));
       setDragDelta(0);
     },
-    [settleFrom, onSnapChange],
+    [effectiveSnap, onSnapChange],
   );
 
   /* Horizontal swipe inside the sheet → change month. Vertical scroll inside

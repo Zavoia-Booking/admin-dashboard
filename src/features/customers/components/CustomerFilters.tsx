@@ -1,27 +1,21 @@
-import { type FC, useState, useEffect } from "react";
+import type { FC } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { GatedButton } from "../../../shared/components/common/subscription/GatedButton";
 import { SearchInput } from "../../../shared/components/common/SearchInput";
 
 interface CustomerFiltersProps {
-  searchTerm: string;
   onSearchChange: (value: string) => void;
   onAddClick: () => void;
+  addDisabled: boolean;
 }
 
 export const CustomerFilters: FC<CustomerFiltersProps> = ({
-  searchTerm,
   onSearchChange,
   onAddClick,
+  addDisabled,
 }) => {
   const text = useTranslation("customers").t;
-  const [localSearchTerm, setLocalSearchTerm] = useState(searchTerm);
-
-  // Keep local search in sync with parent
-  useEffect(() => {
-    setLocalSearchTerm(searchTerm);
-  }, [searchTerm]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -29,13 +23,7 @@ export const CustomerFilters: FC<CustomerFiltersProps> = ({
         <SearchInput
           className="flex-1"
           placeholder={text("filters.searchPlaceholder")}
-          value={localSearchTerm}
-          onChange={(value) => {
-            setLocalSearchTerm(value);
-          }}
-          onDebouncedChange={(value) => {
-            onSearchChange(value);
-          }}
+          onDebouncedChange={onSearchChange}
         />
         <GatedButton
           type="button"
@@ -43,6 +31,7 @@ export const CustomerFilters: FC<CustomerFiltersProps> = ({
           rounded="full"
           className="h-9 !px-4 md:h-11 md:px-5 md:!min-w-52 md:px-6 font-semibold group active:scale-95 transition-transform shrink-0"
           onClick={onAddClick}
+          disabled={addDisabled}
         >
           <Plus className="h-4 w-4 md:h-5 md:w-5" />
           <span className="">{text("page.actions.addCustomer")}</span>

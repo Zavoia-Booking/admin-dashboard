@@ -1,4 +1,4 @@
-import { type FC, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useTranslation } from "react-i18next";
 import {
@@ -6,6 +6,7 @@ import {
   getSelectedDate,
   getSelectedLocationId,
   getViewModeSelector,
+  getViewTypeSelector,
   getDayFilters,
   getCalendarTimezone,
   getDayDataLoading,
@@ -14,7 +15,7 @@ import { setDisplayedMonthAction, fetchDayData } from "../../actions";
 import { MobileCalendarHeader } from "./MobileCalendarHeader";
 import { MobileWeekStrip } from "./MobileWeekStrip";
 import { MobileViewRouter } from "./MobileViewRouter";
-import { AppointmentViewMode } from "../../types";
+import { AppointmentViewMode, AppointmentViewType } from "../../types";
 import { wallDateKey } from "../../timezone";
 import { usePullToRefresh } from "../../hooks/usePullToRefresh";
 import { MobilePullToRefreshIndicator } from "./MobilePullToRefreshIndicator";
@@ -25,6 +26,7 @@ import { ErrorState } from "../../../../shared/components/common/ErrorState";
 
 
 const SWIPE_THRESHOLD = 50;
+const TOOLBAR_HEIGHT = 62;
 
 interface MobileCalendarLayoutProps {
   onOpenSettings: () => void;
@@ -41,13 +43,17 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
   const dispatch = useDispatch();
   const selectedLocationId = useSelector(getSelectedLocationId);
   const viewMode = useSelector(getViewModeSelector);
+  const viewType = useSelector(getViewTypeSelector);
   const selectedDate = useSelector(getSelectedDate);
   const displayedMonthStart = useSelector(getMonthViewDisplayStart);
   const dayFilters = useSelector(getDayFilters);
   const timezone = useSelector(getCalendarTimezone);
   const isDayLoading = useSelector(getDayDataLoading);
 
+  const nativePlatform = getNativePlatform();
   const showWeekStrip = viewMode === AppointmentViewMode.DAY;
+  const stabilizeDayList =
+    nativePlatform === "ios" && showWeekStrip && viewType === AppointmentViewType.LIST;
   const isMonthView = viewMode === AppointmentViewMode.MONTH;
   // Day-view week navigation is owned by the week strip's own scroll-snap;
   // only Month-view month navigation uses the content-area swipe.
@@ -58,10 +64,11 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
   /* Scroll-direction collapse: hide the location header when scrolling down,
    * show it when scrolling up. Uses a scroll listener on the content area. */
   const contentRef = useRef<HTMLDivElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
   const lastScrollY = useRef(0);
   const cumDelta = useRef(0);
-  const ticking = useRef(false);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
+  const [listTopInset, setListTopInset] = useState(0);
   // Set by `MobileDayTimeline` via `MobileCalendarDragContext` while the user
   // long-presses and drags an appointment. Consumed to suppress pull-to-refresh
   // so a vertical drag near the top of the grid doesn't trigger a refresh.
@@ -71,23 +78,53 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
     [dragActive],
   );
 
+  useLayoutEffect(() => {
+    const chrome = chromeRef.current;
+    if (!stabilizeDayList || !chrome) return;
+
+    // Reserve the expanded toolbar and week strip in the scrollable content.
+    // Moving the controls above it then leaves both scroll dimensions stable.
+    const measure = () => setListTopInset(chrome.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(chrome);
+    return () => observer.disconnect();
+  }, [stabilizeDayList]);
+
   // Reset header to expanded on any view/date/location change
   useEffect(() => {
     setHeaderCollapsed(false);
-    lastScrollY.current = 0;
+    lastScrollY.current = stabilizeDayList ? Math.max(0, contentRef.current?.scrollTop ?? 0) : 0;
     cumDelta.current = 0;
-  }, [viewMode, selectedDate, selectedLocationId, displayedMonthStart]);
+  }, [viewMode, selectedDate, selectedLocationId, displayedMonthStart, stabilizeDayList]);
 
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
 
     const THRESHOLD = 15;
+    let frame: number | null = null;
+    let lastMaxScroll = el.scrollHeight - el.clientHeight;
 
     const update = () => {
-      const y = Math.max(0, el.scrollTop);
-      const delta = y - lastScrollY.current;
+      frame = null;
       const maxScroll = el.scrollHeight - el.clientHeight;
+      const rawY = el.scrollTop;
+      const y = Math.max(0, stabilizeDayList ? Math.min(rawY, maxScroll) : rawY);
+      const delta = y - lastScrollY.current;
+      lastScrollY.current = y;
+
+      if (stabilizeDayList) {
+        // Keep the toolbar visible while its reserved space is still on screen.
+        if (y < TOOLBAR_HEIGHT) setHeaderCollapsed(false);
+        // Ignore iOS rubber-banding and offsets clamped after a real size change.
+        if (rawY !== y || maxScroll !== lastMaxScroll) {
+          lastMaxScroll = maxScroll;
+          cumDelta.current = 0;
+          return;
+        }
+        if (delta === 0) return;
+      }
 
       // Accumulate delta in current direction; reset on direction change
       if ((delta > 0 && cumDelta.current >= 0) || (delta < 0 && cumDelta.current <= 0)) {
@@ -96,9 +133,9 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
         cumDelta.current = delta;
       }
 
-      // Only act when outside elastic bounce zones
-      if (y > 10 && y < maxScroll - 10) {
-        if (cumDelta.current > THRESHOLD) {
+      // The stable list already discarded elastic offsets above.
+      if (stabilizeDayList || (y > 10 && y < maxScroll - 10)) {
+        if (cumDelta.current > THRESHOLD && (!stabilizeDayList || y >= TOOLBAR_HEIGHT)) {
           setHeaderCollapsed(true);
           cumDelta.current = 0;
         } else if (cumDelta.current < -THRESHOLD) {
@@ -106,21 +143,18 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
           cumDelta.current = 0;
         }
       }
-
-      lastScrollY.current = y;
-      ticking.current = false;
     };
 
     const onScroll = () => {
-      if (!ticking.current) {
-        ticking.current = true;
-        requestAnimationFrame(update);
-      }
+      if (frame === null) frame = requestAnimationFrame(update);
     };
 
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
+  }, [stabilizeDayList]);
 
   /* Pull-to-refresh: Android + Day mode only. The onRefresh promise resolves
    * when the next fetchDayData cycle settles (loading true → false) so the
@@ -128,7 +162,7 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
   const ptrEnabled =
     !!selectedLocationId &&
     viewMode === AppointmentViewMode.DAY &&
-    getNativePlatform() === "android" &&
+    nativePlatform === "android" &&
     !dragActive;
 
   const refreshResolverRef = useRef<(() => void) | null>(null);
@@ -192,35 +226,39 @@ export const MobileCalendarLayout: FC<MobileCalendarLayoutProps> = ({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-white dark:bg-surface"
+      className={`flex min-h-0 flex-1 flex-col bg-white dark:bg-surface ${stabilizeDayList ? "relative" : ""}`}
       style={{ overscrollBehaviorY: "contain" }}
     >
-      {/* Compact mobile header — collapses on scroll-down, expands on scroll-up.
-       *  A negative top margin slides it up past the top of the app's content
-       *  pane, which clips it (not overflow-hidden here, so the location
-       *  dropdown / popovers that extend below the header aren't clipped).
-       *  Deliberately no transform: iOS WebKit puts a transformed header on its
-       *  own compositing layer, stops painting it once it has left the pane, and
-       *  intermittently doesn't paint it again when it slides back, leaving a
-       *  blank 62px band. */}
+      {/* Keep the controls outside the iOS list scroller so their menus and the
+       *  week strip retain their existing scroll and hit-testing behavior.
+       *  Use a positional offset to avoid the previous WebKit paint issue
+       *  when a transformed toolbar re-entered the app's content pane. */}
       <div
-        className="relative z-50 transition-[margin] duration-150 ease-out"
-        style={{ marginTop: headerCollapsed ? -62 : 0 }}
+        ref={chromeRef}
+        className={stabilizeDayList
+          ? "relative z-50 shrink-0 transition-[top] duration-150 ease-out"
+          : "contents"}
+        style={stabilizeDayList ? { top: headerCollapsed ? -TOOLBAR_HEIGHT : 0 } : undefined}
       >
-        <MobileCalendarHeader onOpenSettings={onOpenSettings} />
+        <div
+          className="relative z-50 transition-[margin] duration-150 ease-out"
+          style={stabilizeDayList ? undefined : { marginTop: headerCollapsed ? -TOOLBAR_HEIGHT : 0 }}
+        >
+          <MobileCalendarHeader onOpenSettings={onOpenSettings} />
+        </div>
+        {/* The week strip owns horizontal swipes for Day navigation. */}
+        {selectedLocationId && showWeekStrip && <MobileWeekStrip />}
       </div>
-
-      {/* Week day strip — visible in Day mode; owns its own swipe for week nav. */}
-      {selectedLocationId && showWeekStrip && <MobileWeekStrip />}
 
       {/* Content area — horizontal swipe navigates months in Month view only.
        *  Wrapped in a `relative` container so the PTR indicator can absolutely
        *  pin to the top while the scrollable element keeps its normal layout. */}
-      <div className="relative flex-1 flex flex-col min-h-0">
+      <div className={`flex min-h-0 flex-col ${stabilizeDayList ? "absolute inset-0" : "relative flex-1"}`}>
         <MobilePullToRefreshIndicator pull={pull} refreshing={refreshing} />
         <div
           ref={contentRef}
           className="flex-1 flex flex-col overflow-auto"
+          style={stabilizeDayList ? { paddingTop: listTopInset } : undefined}
           onTouchStart={isSwipeEnabled ? handleContentTouchStart : undefined}
           onTouchEnd={isSwipeEnabled ? handleContentTouchEnd : undefined}
         >
