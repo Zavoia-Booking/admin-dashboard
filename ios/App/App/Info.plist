@@ -45,6 +45,10 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Zavoia Business uses the camera so you can take photos for your logo, profile, locations, portfolio and website.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Zavoia Business saves images you export, such as your website QR code, to your photo library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

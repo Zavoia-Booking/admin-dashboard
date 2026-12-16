@@ -1,0 +1,3 @@
+/* Romanian permission texts. The English ones are in Info.plist; keep both in step. */
+"NSCameraUsageDescription" = "Zavoia Business folosește camera ca să poți face poze pentru logo, profil, locații, portofoliu și website.";
+"NSPhotoLibraryAddUsageDescription" = "Zavoia Business salvează în galeria ta imaginile exportate, cum ar fi codul QR al website-ului.";

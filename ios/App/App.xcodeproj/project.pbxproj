@@ -19,6 +19,7 @@
 		5A0F1E2D3C4B5A6900000005 /* WindowBackgroundPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F1E2D3C4B5A6900000004 /* WindowBackgroundPlugin.swift */; };
 		5A0F1E2D3C4B5A6900000007 /* MainViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0F1E2D3C4B5A6900000006 /* MainViewController.swift */; };
 		5A0F1E2D3C4B5A6900000003 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 5A0F1E2D3C4B5A6900000002 /* GoogleService-Info.plist */; };
+		5A0F1E2D3C4B5A6900000008 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 5A0F1E2D3C4B5A690000000A /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +38,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		5A0F1E2D3C4B5A6900000001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		5A0F1E2D3C4B5A6900000002 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		5A0F1E2D3C4B5A6900000009 /* ro */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ro; path = ro.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -82,6 +84,7 @@
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
+				5A0F1E2D3C4B5A690000000A /* InfoPlist.strings */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
@@ -134,6 +137,7 @@
 			knownRegions = (
 				en,
 				Base,
+				ro,
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
@@ -160,6 +164,7 @@
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 				5A0F1E2D3C4B5A6900000003 /* GoogleService-Info.plist in Resources */,
+				5A0F1E2D3C4B5A6900000008 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -194,6 +199,14 @@
 				504EC3111FED79650016851F /* Base */,
 			);
 			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+		5A0F1E2D3C4B5A690000000A /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				5A0F1E2D3C4B5A6900000009 /* ro */,
+			);
+			name = InfoPlist.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */
